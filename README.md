@@ -21,9 +21,9 @@ macOS 上不能编译；调试器 ICE 的驱动也没有 Mac 版。我手边只�
 | 目录 | 内容 |
 |---|---|
 | `firmware/audio_loopback/` | ADC → 处理 → DAC 回环程序，入口 `adc_dac_playback.c` 不在仓库里（见下一节） |
-| `firmware/audio_loopback/dsp/` | 信号处理，纯 C99，不依赖 CCES 和板卡：`audio_process.c` 按所选实验调用 `chain_e02.c`（`multirate.c` 降采样与升采样、`biquad.c`、`tone.c`）、`chain_e03.c`（`fft.c` 32 点 FFT/IFFT，复数运算在 `cplx.h`）或 `chain_e04.c`（`multirate.c`、`rfft.c`、`ols.c` 重叠保留与分段滤波）；`fft_tables.*`、`multirate_coeffs.*`、`ols_coeffs.*` 分别由 `coursework/E03-fft/design.py`、`coursework/E02-multirate/design.py`、`coursework/E04-overlap-save/design.py` 生成，`lowpass_coeffs.*`（E01，`fir.c` 的测试也用它）由 `coursework/E01-fir-iir/design.py` 生成 |
+| `firmware/audio_loopback/dsp/` | 信号处理，纯 C99，不依赖 CCES 和板卡：`audio_process.c` 按所选实验调用 `chain_e02.c`（`multirate.c` 降采样与升采样、`biquad.c`、`tone.c`）、`chain_e03.c`（`fft.c` 32 点 FFT/IFFT，复数运算在 `cplx.h`）、`chain_e04.c`（`multirate.c`、`rfft.c`、`ols.c` 重叠保留与分段滤波）、`chain_e05.c`（`fdaf.c` 频域自适应滤波）或 `chain_e06.c`（`wpe.c` 去混响），默认的一个在 `experiment.h`；`fft_tables.*`、`multirate_coeffs.*`、`ols_coeffs.*`、`fdaf_coeffs.*`、`wpe_tables.*` 分别由 `coursework/E03-fft/design.py`、`coursework/E02-multirate/design.py`、`coursework/E04-overlap-save/design.py`、`coursework/E05-fdaf/design.py`、`coursework/E06-wpe/design.py` 生成，`lowpass_coeffs.*`（E01，`fir.c` 的测试也用它）由 `coursework/E01-fir-iir/design.py` 生成 |
 | `firmware/audio_loopback/dsp/test/` | `dsp/` 的主机端测试 |
-| `firmware/audio_loopback/platform/` | 串口控制台（`uart_console.c`）；`filter_report.c` 在启动时把 E04 滤波器的冲激响应和周期数打到控制台（E01、E02、E03 的版本分别在 tag `e01`、`e02`、`e03` 上） |
+| `firmware/audio_loopback/platform/` | 串口控制台（`uart_console.c`）；`filter_report.c` 在启动时把固件所选实验的测量结果打到控制台，E04 起每个实验一个 `report_e0n.c`（E01、E02、E03 的版本分别在 tag `e01`、`e02`、`e03` 上）；`live_report.c` 在音频运行时继续从串口报告 |
 | `firmware/audio_loopback/cces/SC589/sharc/` | 三个核的 CCES 工程，源码通过链接引用 `firmware/audio_loopback/` 下的文件 |
 | `host/board/` | Mac 端的 UART 启动和日志工具（`uart_boot.py`、`uart_log.py`）及其测试 |
 | `host/dsplab/` | Mac 端的滤波器设计与分析包（系数生成 C 表、频响、读板卡日志、作图，以及在 Mac 上跑 `dsp/` 的 C 代码：`cdsp`、`wavrun`），由根目录 `pyproject.toml` 用 uv 管理 |
@@ -62,7 +62,7 @@ make board
 
 先列出 `coursework/` 下的实验让你选（直接回车选最新的一个），然后在 Windows 主机上构建它的固件，取回 `.ldr`，
 通过 UART 启动板卡，按串口输出判定通过或失败，控制台输出存进 `build/<实验>/board.log`。看到 `uart_boot.py` 开始等待时按复位。
-有 tag（如 `e01`）的实验构建 tag 上的固件，其余用当前工作树（含未提交的改动）；不想被问时写 `make board EXPERIMENT=E01`。
+有 tag（如 `e01`）的实验构建 tag 上的固件，其余用当前工作树（含未提交的改动），并在构建快照里选中该实验；不想被问时写 `make board EXPERIMENT=E01`。
 
 构建过的固件按 `firmware/` 与 `host/build/` 的内容缓存在 `build/ldr/`，这两处没变就直接取缓存，不连 Windows 主机。
 `.ldr` 同时留在 `build/<实验>/`，之后只想启动、不构建，用 `make boot`（同样会问，或带 `EXPERIMENT=`）。

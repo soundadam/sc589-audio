@@ -8,8 +8,9 @@
 #
 # The experiments are the coursework/E<nn>-*/ directories; asked, Enter takes
 # the newest. One with a tag e<nn> is built from that tag, any other from the
-# working tree, uncommitted changes included (host/build/remote_build.sh, which
-# reuses an earlier build of the same firmware). Its loader stream is kept in
+# working tree, uncommitted changes included, with that experiment selected in
+# dsp/experiment.h (host/build/remote_build.sh, which reuses an earlier build of
+# the same firmware). Its loader stream is kept in
 # build/E<nn>/, where boot finds it. Booting goes through
 # host/board/uart_boot.py: press reset when it starts waiting. It exits on the
 # console's verdict and keeps the console lines in build/E<nn>/board.log, next
@@ -84,7 +85,12 @@ fi
 ldr=build/$experiment/$LDR_NAME
 
 if [[ $action == board ]]; then
-	host/build/remote_build.sh $(rev_of "$experiment")
+	rev=$(rev_of "$experiment")
+	if [[ -n $rev ]]; then
+		host/build/remote_build.sh "$rev"
+	else
+		FIRMWARE_EXPERIMENT=$((10#${experiment#E})) host/build/remote_build.sh
+	fi
 	mkdir -p "build/$experiment"
 	cp "build/$LDR_NAME" "$ldr"
 fi

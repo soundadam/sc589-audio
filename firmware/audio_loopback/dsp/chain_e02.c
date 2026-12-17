@@ -15,6 +15,9 @@
 #include "multirate.h"
 #include "multirate_coeffs.h"
 #include "tone.h"
+#include "experiment.h"
+
+#if EXPERIMENT_BUILT(2u)
 
 /* Even channels take the IIR, odd channels the tone */
 #define IIR_CHANNELS    ((AUDIO_PROCESS_MAX_CHANNELS + 1u) / 2u)
@@ -75,3 +78,5 @@ void ChainE02Channel(uint32_t nChannel, const float *pIn, float *pOut, uint32_t 
 	/* the phases line up, so the interpolator takes exactly the nLow samples */
 	(void)InterpolatorProcess(&Int[nChannel], ChannelLow, pOut, nFrames);
 }
+
+#endif /* EXPERIMENT_BUILT(2u) */

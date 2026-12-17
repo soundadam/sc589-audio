@@ -3,3 +3,7 @@ test_audio_process.dSYM/
 sweep.csv
 test_ols
 test_ols.dSYM/
+test_fdaf
+test_fdaf.dSYM/
+test_wpe
+test_wpe.dSYM/

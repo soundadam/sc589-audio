@@ -87,7 +87,7 @@ def process(x, *, experiment, block=BLOCK_FRAMES, init=True):
     """Run x through AudioProcess() in blocks of `block` frames.
 
     x           frames x channels, or one dimension for a single channel; floats in [-1, 1)
-    experiment  2, 3 or 4: the chain to run (AUDIO_PROCESS_E0x)
+    experiment  2 to 6: the chain to run (AUDIO_PROCESS_E0x)
     init        clear the filter state first; False continues the previous stream
 
     Returns floats of the same shape as x.

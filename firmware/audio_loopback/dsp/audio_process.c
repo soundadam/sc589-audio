@@ -14,7 +14,9 @@
  */
 
 #include "audio_process.h"
+#include <stddef.h>
 #include "chain.h"
+#include "experiment.h"
 
 /* Full scale of a 24-bit sample: 1.0f maps to 2^23 */
 #define S24_SCALE       (8388608.0f)
@@ -32,12 +34,28 @@ typedef struct
 
 static const Chain Chains[] =
 {
+#if EXPERIMENT_BUILT(2u)
 	{ AUDIO_PROCESS_E02, ChainE02Init, ChainE02Channel },
+#endif
+#if EXPERIMENT_BUILT(3u)
 	{ AUDIO_PROCESS_E03, ChainE03Init, ChainE03Channel },
+#endif
+#if EXPERIMENT_BUILT(4u)
 	{ AUDIO_PROCESS_E04, ChainE04Init, ChainE04Channel },
+#endif
+#if EXPERIMENT_BUILT(5u)
+	{ AUDIO_PROCESS_E05, ChainE05Init, ChainE05Channel },
+#endif
+#if EXPERIMENT_BUILT(6u)
+	{ AUDIO_PROCESS_E06, ChainE06Init, ChainE06Channel },
+#endif
 };
 
-static const Chain *pSelected = &Chains[2];
+/* Until AudioProcessSelect() is called, AudioProcessInit() takes AUDIO_PROCESS_DEFAULT */
+static const Chain *pSelected = NULL;
+
+/* Called at the end of every block, when set */
+static void (*pBlockHook)(void) = NULL;
 
 /* One channel of the current chunk: input and output */
 static float ChannelIn[AUDIO_PROCESS_MAX_FRAMES];
@@ -89,6 +107,11 @@ int32_t AudioProcessSelect(uint32_t nExperiment)
 	return -1;
 }
 
+void AudioProcessSetHook(void (*pHook)(void))
+{
+	pBlockHook = pHook;
+}
+
 /*
  * Sets up the selected chain's filters and clears their state.
  *
@@ -101,6 +124,12 @@ int32_t AudioProcessSelect(uint32_t nExperiment)
  */
 void AudioProcessInit(void)
 {
+	if (pSelected == NULL)
+	{
+		/* selecting it sets it up */
+		(void)AudioProcessSelect(AUDIO_PROCESS_DEFAULT);
+		return;
+	}
 	pSelected->pInit();
 }
 
@@ -161,5 +190,10 @@ void AudioProcess(const int32_t *pIn, int32_t *pOut,
 				pOut[((nDone + nFrame) * nChannels) + nChannel] = FloatToS24(ChannelOut[nFrame]);
 			}
 		}
+	}
+
+	if (pBlockHook != NULL)
+	{
+		pBlockHook();
 	}
 }

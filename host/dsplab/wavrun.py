@@ -38,8 +38,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path, help="written as 32-bit float")
-    parser.add_argument("--experiment", type=int, default=4, choices=(2, 3, 4),
-                        help="whose chain to run (default 4, as the firmware)")
+    parser.add_argument("--experiment", type=int, default=6, choices=(2, 3, 4, 5, 6),
+                        help="whose chain to run (default 6, as the firmware)")
     parser.add_argument("--block", type=int, default=cdsp.BLOCK_FRAMES, help="frames per AudioProcess() call")
     parser.add_argument("--play", action="store_true", help="play the output with afplay")
     args = parser.parse_args()

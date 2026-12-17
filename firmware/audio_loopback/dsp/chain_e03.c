@@ -15,6 +15,9 @@
 #include "audio_process.h"
 #include "chain.h"
 #include "fft.h"
+#include "experiment.h"
+
+#if EXPERIMENT_BUILT(3u)
 
 /* The frame each channel is filling, and the one it is playing out */
 static float FrameIn[AUDIO_PROCESS_MAX_CHANNELS][FFT_N];
@@ -80,3 +83,5 @@ void ChainE03Channel(uint32_t nChannel, const float *pIn, float *pOut, uint32_t 
 	}
 	FramePos[nChannel] = nPos;
 }
+
+#endif /* EXPERIMENT_BUILT(3u) */

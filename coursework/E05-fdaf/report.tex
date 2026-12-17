@@ -1,0 +1,362 @@
+% E05 report. Built by `make e05`; numbers come from build/E05/results.tex.
+\documentclass[a4paper]{article}
+\usepackage[conference]{labreport}
+
+\graphicspath{{../../build/E05/}}
+\input{../../build/E05/results.tex}
+\input{../../build/E05/author.tex}
+\newcommand{\src}{../../firmware/audio_loopback}
+
+\title{实验 E05\quad 基于频域自适应滤波的系统辨识}
+\name{\ReportAuthor}
+\address{\url{https://github.com/soundadam/sc589-audio}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+本实验在 ADSP-SC589 EZ-Board 上用频域自适应滤波器（FDAF）辨识一个预设的 FIR 系统。
+激励是板上产生的白噪声，帧移 \Hop，FFT 长度 \FftLen。实现了保留频域权值和保留时域权值两种梯度约束，
+以及 \LongTaps{} 抽头、分 \Parts{} 区的分区 FDAF，并与同样长度的标准 FDAF 比较。
+\ifdefined\BoardRun
+板上实测，\ShortTaps{} 抽头的标准 FDAF 失配 \BoardMisShort~dB，分区 FDAF 失配 \BoardMisPart~dB。
+分区使延迟从 \LongHopMs~ms 降到 \HopMs~ms，总周期数是同长度标准 FDAF 的 \CycRatio{} 倍，
+最忙一块的周期数则降到 $1/\PeakRatio$，因此能在 \BlockFrames{} 帧的块里实时运行。
+\fi
+\end{abstract}
+\begin{keywords}
+频域自适应滤波，系统辨识，梯度约束，分区卷积，ADSP-SC589
+\end{keywords}
+
+\section{引言}
+
+辨识一个系统，就是只用它的输入 $x[n]$ 和输出 $d[n]$ 估计它的冲激响应。时域 LMS 每个样本的运算量与滤波器长度成正比，
+FDAF 用 FFT 成块地滤波和求梯度，长滤波器时运算量低得多\cite{shynk}，代价是要先凑满一帧。分区 FDAF\cite{soo} 把长滤波器切成几段，用短帧处理，降低延迟。
+
+本实验的基本要求是：白噪声通过预设系数的 FIR 系统得到 $d[n]$，FDAF 用 $x$、$d$ 辨识该系统，
+分别保留并更新频域滤波器与时域滤波器。进阶要求是 \LongTaps{} 个抽头均分 \Parts{} 区的分区 FDAF，
+与同样长度的标准 FDAF 比较运算效率和延迟。脚本与报告在仓库的 \path{coursework/E05-fdaf}，C 代码在 \path{firmware/audio_loopback/dsp}。
+
+\section{原理}
+
+\subsection{标准 FDAF}
+
+自适应滤波器有 $B$ 个抽头，帧长 $N=2B$，帧移 $B$。第 $m$ 帧的输入 $x_m$ 是最近 $N$ 个样本，$X_m=\mathrm{FFT}(x_m)$。
+滤波用 E04 的重叠保留法，误差前面补 $B$ 个零后变换：
+\begin{gather*}
+  y_m=\mathrm{IFFT}(X_m W_m)\text{ 的后 }B\text{ 点},\\
+  e_m=d_m-y_m,\quad
+  E_m=\mathrm{FFT}\bigl([\,\underbrace{0,\dots,0}_{B}\,,\,e_m]\bigr).
+\end{gather*}
+时域块 LMS 对第 $l$ 个抽头的梯度是 $\sum_n e[n]\,x[n-l]$，即 $e$ 与 $x$ 的相关，在频域就是 $X_m^*E_m$。于是
+\begin{gather*}
+  W_{m+1}=W_m+\mathcal{C}\!\left\{\mu\,\frac{X_m^*E_m}{S_m}\right\},\\
+  S_m=\max\bigl(|X_m|^2,\;\lambda S_{m-1}+(1-\lambda)|X_m|^2\bigr),\ \lambda=0.9 .
+\end{gather*}
+$S_m$ 是各频点的输入功率估计，除以它使每个频点的收敛速度与该频点的输入电平无关；
+实现里分母还加上 $S_m$ 各频点均值的 0.1 倍和一个很小的常数，避免某个频点几乎没有输入时除以接近零的数，
+也让输入静音时权值停住不动。取最大值使输入突然变大时步长立刻减小。$\mathcal C$ 是下面的梯度约束。
+
+\subsection{梯度约束的物理意义}
+\label{sec:constraint}
+
+$X_m^*E_m$ 反变换后是 $N$ 点\emph{循环}相关 $g[l]$。误差帧只在后 $B$ 点非零，
+所以 $0\le l<B$ 时 $n-l$ 不会越过帧的开头，$g[l]$ 就是线性相关，正好是 $B$ 个抽头各自的梯度；
+$l\ge B$ 时一部分 $n-l<0$ 绕回帧尾，把“延迟 $l$”和“超前 $N-l$”的相关混在一起，
+不对应任何一个抽头（图~\ref{fig:gradient}）。
+
+约束 $\mathcal C$ 就是把这一半去掉：IFFT，后 $B$ 点置零，再 FFT。它保证 $W$ 始终是某个长度为 $B$ 的因果冲激响应补零后的谱，
+这也是重叠保留法输出等于线性卷积的前提（$L\le B+1$）。不加约束时 $W$ 对应一个 $N$ 点响应，
+后一半会产生循环卷积的混叠。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{gradient.pdf}
+\caption{$W=0$ 时一帧的 $\mathrm{IFFT}(X^*E)$。前一半已经显出未知系统的形状，后一半是绕回的混叠}
+\label{fig:gradient}
+\end{figure}
+
+\subsection{两种保留权值的方式}
+
+\begin{itemize}
+  \item \textbf{保留频域滤波器}：约束后的梯度再做 FFT，累加到 $W$。每帧 IFFT、FFT 各一次用于约束。
+  \item \textbf{保留时域滤波器}：$\mathrm{IFFT}$ 后的前 $B$ 点直接累加到抽头 $w$，滤波前把 $w$ 补零做 FFT 得到 $W$。变换次数相同。
+\end{itemize}
+FFT 是线性的，所以两者在精确运算下完全相同，只有舍入误差不同：前者的误差在 $W$ 里逐帧累积，可能慢慢偏离“后一半为零”；
+后者每帧都从时域抽头重新得到 $W$，约束始终严格成立，而且随时能直接读出冲激响应，代价是多存 $B$ 个抽头。
+
+\subsection{分区 FDAF}
+
+把 $L=PB$ 个抽头切成 $P$ 区，滤波与 E04 的分段重叠保留相同，第 $p$ 区使用 $p$ 帧之前的输入谱：
+\begin{gather*}
+  Y_m=\sum_{p=0}^{P-1}W_{p,m}X_{m-p},\\
+  W_{p,m+1}=W_{p,m}+\mathcal{C}\!\left\{\mu\,\frac{X_{m-p}^*E_m}{P\,S_m}\right\}.
+\end{gather*}
+$P$ 个区同时对同一个误差做修正，所以步长除以 $P$。输入谱存在频域延时线里，每帧仍只做一次输入 FFT、一次输出 IFFT 和一次误差 FFT，
+约束则每区各要一对 IFFT/FFT。
+
+滤波器要凑满一个帧移才能计算，所以延迟由帧移决定：同样 \LongTaps{} 个抽头，标准 FDAF 的帧移是 \LongTaps{}（\LongHopMs~ms，FFT \LongFftLen{} 点），
+分区 FDAF 的帧移是 \Hop（\HopMs~ms，FFT \FftLen{} 点），为前者的 $1/\Parts$。
+
+\section{系统框图}
+
+\begin{figure*}[t]
+\begin{minipage}[b]{0.58\textwidth}
+\centering
+\begin{tikzpicture}[node distance=5mm and 5mm, font=\footnotesize]
+  \node (x) {$x[n]$};
+  \node[block, right=of x] (fx) {凑 $N$ 点帧\\FFT};
+  \node[block, right=of fx] (mul) {$\sum_p W_pX_{m-p}$};
+  \node[block, right=of mul] (iy) {IFFT\\取后 $B$ 点};
+  \node[sum, right=9mm of iy] (s) {};
+  \node[above=9mm of s] (d) {$d[n]$};
+  \node[right=7mm of s] (e) {$e[n]$};
+  \node[block, below=5mm of mul] (acc) {累加 $W_p$};
+  \node[block, below=5mm of acc] (con) {约束：IFFT\\后 $B$ 点置零，FFT};
+  \node[block, below=5mm of con] (g) {$\mu X_{m-p}^*E/(PS)$};
+  \node[block] (fe) at (iy |- g) {前补 $B$ 个零\\FFT};
+  \draw[sig] (x) -- (fx);
+  \draw[sig] (fx) -- (mul);
+  \draw[sig] (mul) -- (iy);
+  \draw[sig] (iy) -- node[above] {$y[n]$} node[below, pos=0.85] {$-$} (s);
+  \draw[sig] (d) -- node[right, pos=0.8] {$+$} (s);
+  \draw[sig] (s) -- (e);
+  \draw[sig] (s) |- (fe);
+  \draw[sig] (fe) -- (g);
+  \draw[sig] (fx) |- (g);
+  \draw[sig] (g) -- (con);
+  \draw[sig] (con) -- (acc);
+  \draw[sig] (acc) -- (mul);
+\end{tikzpicture}
+\caption{保留频域滤波器的 FDAF。$P=1$ 是标准 FDAF，$P=\Parts$ 是分区 FDAF}
+\label{fig:fdaf}
+\end{minipage}\hfill
+\begin{minipage}[b]{0.39\textwidth}
+\centering
+\begin{tikzpicture}[node distance=5mm and 5mm, font=\footnotesize]
+  \node[block] (n) {白噪声\\$x[n]$};
+  \node[block, right=of n] (h) {未知系统 $h$\\\LongTaps{} 抽头 FIR};
+  \node[block, right=7mm of h] (da) {DAC\\OP1、OP2};
+  \node[block, below=14mm of da] (ad) {ADC\\IP1、IP2};
+  \node[block] (f) at (h |- ad) {隔直\\分区 FDAF};
+  \node[block, left=of f] (u) {串口输出\\$w[n]$ 与电平};
+  \draw[sig] (n) -- (h);
+  \draw[sig] (h) -- node[above] {$d$} (da);
+  \draw[sig] (n.north) -- ++(0,5mm) -| node[above, pos=0.25] {$x$} (da.north);
+  \draw[sig] (da) -- node[right] {外接线} (ad);
+  \draw[sig] (ad) -- (f);
+  \draw[sig] (f) -- (u);
+\end{tikzpicture}
+\caption{实时链路：$x$ 与系统输出各占一路 DAC，用外接线接回两路 ADC，FDAF 只看采集到的信号}
+\label{fig:system}
+\end{minipage}
+\end{figure*}
+
+图~\ref{fig:fdaf} 是滤波器内部的处理，图~\ref{fig:system} 是板上的实时链路。
+$x$ 与 $d$ 经过同样的 DAC、ADC，两路共同的延迟和增益在辨识时抵消，FDAF 得到的就是 $h$ 乘以两路增益之比。
+转换器各自有一个直流偏置，这个常数不由 $h$ 产生，FDAF 会去拟合它，
+所以两路先通过同一个一阶隔直滤波器（约 10~Hz）；两路相同，不改变两者之间的系统。
+
+“未知”系统由 \path{design.py} 生成：前 \BulkDelay{} 个抽头为零，其后是高斯噪声乘指数衰减，到末尾衰减 \DecayDb~dB，
+归一化为单位能量，与回声路径的常用模型一致。它没有对称性，任何抽头错位或绕回都看得出来。
+\ShortTaps{} 抽头的用于标准 FDAF，\LongTaps{} 抽头的用于分区 FDAF。
+
+\section{关键代码}
+
+标准与分区 FDAF、有无约束、两种保留权值的方式共用一份代码 \path{fdaf.c}。一帧的滤波与误差谱在凑满 $B$ 点时一次算完；
+各区的约束与更新只要在下一帧之前完成即可，所以分摊到下一个帧移的几个块里，结果不变，单块的最坏耗时降低。
+下面是梯度、约束和两种权值更新的主要部分：
+
+\lstinputlisting[language=C, linerange={57-100}]{\src/dsp/fdaf.c}
+
+\noindent 按输入功率归一化：
+
+\lstinputlisting[language=C, linerange={127-143}]{\src/dsp/fdaf.c}
+
+\section{结果与分析}
+
+\subsection{仿真}
+
+同一份 C 代码在 Mac 上编译运行，$x$ 是峰值 \NoiseLevel{} 的均匀白噪声，长 \SimSeconds~s，采样率 \SampleRate~Hz。
+与按公式写的双精度参考相比，输出与误差的最大差为 \CErr，是单精度舍入的量级。
+失配定义为 $10\log_{10}(\lVert w-h\rVert^2/\lVert h\rVert^2)$。
+
+\paragraph{标准 FDAF，\ShortTaps{} 抽头} 步长 $\mu=\Step$ 时约 \ShortSixtyMs~ms 后失配低于 $-60$~dB，
+最终到 \ShortMis~dB（图~\ref{fig:short}、\ref{fig:shorttaps}），已是单精度的极限。在 $d$ 里加入比它低 \SnrDb~dB 的噪声后，
+失配停在 \ShortNoisyQuarter（$\mu=0.25$）、\ShortNoisyHalf（$\mu=0.5$）和 \ShortNoisyOne~dB（$\mu=1$）：
+步长越大收敛越快，稳态失配也越大。后面都取 $\mu=\Step$。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{short.pdf}
+\caption{标准 FDAF 的收敛：步长与测量噪声的影响}
+\label{fig:short}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{short_taps.pdf}
+\caption{标准 FDAF 辨识出的冲激响应}
+\label{fig:shorttaps}
+\end{figure}
+
+\paragraph{两种保留权值的方式} 输出最大相差 \ModesDiffY，抽头最大相差 \ModesDiffW；最终失配为
+\ShortMis~dB（频域）与 \ShortMisTime~dB（时域），差别只在舍入，与推导一致。
+
+\paragraph{约束的作用} 系统不长于一个帧移、输入是白噪声时，标准 FDAF 去掉约束也能收敛到 \ShortMisFree~dB：
+此时正确的解本身后一半就为零，混叠的梯度平均为零，只相当于噪声。
+分区后情况不同（图~\ref{fig:long}）：有约束时失配 \PartMis~dB，无约束时停在 \FreeMis~dB 附近。
+第 $p$ 区谱的后一半对应延迟 $(p+1)B$ 到 $(p+2)B$，与第 $p+1$ 区的前一半重叠，
+同一段响应可以由两个区分担，误差变小了，但各区前一半读出来的抽头并不是系统的冲激响应。
+所以用于辨识时，分区 FDAF 必须加约束。
+
+\paragraph{滤波器比系统短} 用 \ShortTaps{} 抽头的标准 FDAF 辨识 \LongTaps{} 抽头的系统，
+第 \ShortTaps{} 个抽头之后的能量是 \TooShortTailDb~dB，滤波器无法表示，对它来说等于一个与 $x$ 有关的噪声，
+前 \ShortTaps{} 个抽头的失配只能到 \TooShortMis~dB（有约束）和 \TooShortFreeMis~dB（无约束）。
+无约束时略低，是因为后一半权值吸收了一部分超出长度的响应；但这部分响应没有对应的抽头，
+要辨识整个系统只能加长滤波器，这就是需要分区的原因。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{long.pdf}
+\caption{\LongTaps{} 抽头系统的辨识：分区与标准 FDAF，以及分区时约束的作用}
+\label{fig:long}
+\end{figure}
+
+\subsection{运算量与延迟}
+\label{sec:cost}
+
+按本实现计实数乘法（计法同 E04），折合每个输入样本，结果见表~\ref{tab:muls}。
+
+\begin{table}[t]
+\centering
+\caption{每个样本的实数乘法与算法延迟}
+\label{tab:muls}
+\small
+\begin{tabular}{lrrr}
+\toprule
+ & 抽头 & 乘法 & 延迟 / ms \\
+\midrule
+时域 LMS & \ShortTaps & \ShortLmsMuls & 0 \\
+标准 FDAF，FFT \FftLen & \ShortTaps & \ShortMuls & \HopMs \\
+\midrule
+时域 LMS & \LongTaps & \LongLmsMuls & 0 \\
+标准 FDAF，FFT \LongFftLen & \LongTaps & \LongMuls & \LongHopMs \\
+分区 FDAF，FFT \FftLen & \LongTaps & \PartMuls & \HopMs \\
+分区 FDAF，无约束 & \LongTaps & \PartFreeMuls & \HopMs \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+频域方法的运算量远低于时域 LMS（图~\ref{fig:efficiency}）。分区 FDAF 比同长度的标准 FDAF 多，
+多出来的几乎全是每区一对约束变换：标准 FDAF 每 \LongTaps{} 个样本做 5 次 \LongFftLen{} 点变换，
+分区 FDAF 每 \Hop{} 个样本做 $3+2P=11$ 次 \FftLen{} 点变换。换来的是延迟降为 $1/\Parts$。
+这与 E04 不同：固定滤波器分区只多几次谱相乘，自适应滤波器分区还要付约束的代价。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{efficiency.pdf}
+\caption{每个样本的实数乘法随滤波器长度的变化}
+\label{fig:efficiency}
+\end{figure}
+
+\subsection{板上运行：数字域辨识}
+
+\ifdefined\BoardRun
+固件启动时先不经过转换器，在内存里用同样的噪声和系统把各种滤波器各跑一遍：\ShortTaps{} 抽头的 0.5~s，\LongTaps{} 抽头的 2~s。
+图~\ref{fig:boarderle} 是板上的收敛曲线（ERLE，即 $d$ 与 $e$ 的功率比），60~dB 以内与 Mac 上同一段运算最多相差 \BoardTraceDiff~dB；
+图~\ref{fig:boardtaps} 是板上辨识出的抽头。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{board_erle.pdf}
+\caption{板上的收敛曲线（细线）与 Mac 上同样的运算（粗的浅色线）}
+\label{fig:boarderle}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{board_taps.pdf}
+\caption{板上辨识出的冲激响应}
+\label{fig:boardtaps}
+\end{figure}
+
+周期计数器测得的耗时见表~\ref{tab:cycles}（CCLK $=\CclkMHz$~MHz，\SampleRate~Hz 下每个样本的预算是 \CyclesBudget{} 个周期，
+一个 \BlockFrames{} 帧的块是 \BlockBudget{} 个）。
+
+\begin{table}[t]
+\centering
+\caption{板上实测：失配、每 \LongTaps{} 个样本的周期数、最忙一块的周期数及其占该块预算的比例}
+\label{tab:cycles}
+\footnotesize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & 失配/dB & 周期 & 每样本 & 最忙一块 & 占预算 \\
+\midrule
+标准 \ShortTaps，频域权值 & \BoardMisShort & \CycShort & \PerShort & \PeakShort & \PeakLoadShort\% \\
+标准 \ShortTaps，时域权值 & \BoardMisShortTime & \CycShortTime & \PerShortTime & \PeakShortTime & \PeakLoadShortTime\% \\
+标准 \ShortTaps，无约束 & \BoardMisShortFree & \CycShortFree & \PerShortFree & \PeakShortFree & \PeakLoadShortFree\% \\
+\midrule
+分区 \Parts$\times$\Hop & \BoardMisPart & \CycPart & \PerPart & \PeakPart & \PeakLoadPart\% \\
+分区 \Parts$\times$\Hop，无约束 & \BoardMisPartFree & \CycPartFree & \PerPartFree & \PeakPartFree & \PeakLoadPartFree\% \\
+标准 \LongTaps & \BoardMisLong & \CycLong & \PerLong & \PeakLong & \PeakLoadLong\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+  \item 总运算量：分区 FDAF 是同长度标准 FDAF 的 \CycRatio{} 倍，与乘法计数的趋势一致。\FftLen{} 点实数 FFT 用 \CycFftShort{} 个周期，
+        \LongFftLen{} 点用 \CycFftLong{} 个。
+  \item 最忙的一块：标准 FDAF 的 \LongFftLen{} 点滤波和误差变换必须在凑满一帧的那一块里做完，用 \PeakLong{} 个周期，
+        占该块预算的 \PeakLoadLong\%，在 \BlockFrames{} 帧的块里不能实时运行，除非再加一级缓冲、也就是再加延迟。
+        分区 FDAF 把计算摊开，最忙的一块只有它的 $1/\PeakRatio$。
+\end{itemize}
+所以在本板的块大小下，两种频域方案里只有分区 FDAF 能不加缓冲地实时辨识 \LongTaps{} 抽头的系统，
+它的总运算量更大，延迟是 \HopMs~ms。
+整个 \texttt{AudioProcess}（产生噪声、\LongTaps{} 抽头的未知系统、分区 FDAF）平均占预算的 \AudioLoad\%，
+最忙的一块 \AudioPeak{} 个周期，占 \AudioPeakLoad\%；输出直接接回输入运行 2~s 后失配 \BoardMisChain~dB。
+\else
+\textbf{（待测）}用 \texttt{make board EXPERIMENT=E05} 记下日志后重新运行 \texttt{make e05}，
+这一节会换成实测的收敛曲线、抽头和周期数。
+\fi
+
+\subsection{板上运行：经 DAC 与 ADC 的实时辨识}
+
+\ifdefined\LiveRun
+按图~\ref{fig:system} 接线，OP1 接 IP1，OP2 接 IP2。音频运行时固件每秒从串口报告一次 $x$、$d$、$e$ 的电平，
+有信号 10~s 后送出当时的 \LongTaps{} 个抽头，由 \path{live.py} 记录。
+辨识出的抽头就是 $h$，但整体\ifnum\LiveLag<0 早 \LiveLead\else 晚 \LiveLag\fi{} 个采样。
+$h$ 的前 \BulkDelay{} 个抽头为零，所以平移后没有丢掉响应。
+查驱动源码，两个编解码器都设成 LRCLK 高电平为左声道，而 DAC 与 ADC 的 SPORT 帧同步极性位不同，
+一帧里的两个声道因此有一侧跨了两个采样时刻；这与观察到的偏差相符，但没有改驱动验证。
+
+对齐后（图~\ref{fig:live}）与 $h$ 的相关系数 \LiveCorr，两路增益之比 \LiveGain，除去这个增益后失配 \LiveMis~dB，
+幅频最多差 \LiveRipple~dB，出现在 $|H|$ 的谷底；ERLE \LiveErle~dB（$x$ 的电平 \LiveXDb~dB，以满幅为 0~dB）。
+失配比数字域的大得多，残差的来源没有进一步区分。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{live.pdf}
+\caption{经 DAC、外接线和 ADC 辨识出的冲激响应（已对齐并除去增益），以及它与 $h$ 的幅频之比}
+\label{fig:live}
+\end{figure}
+\else
+\textbf{（待测）}接好外接线（OP1 接 IP1，OP2 接 IP2）后运行 \path{live.py}，再运行 \texttt{make e05}，
+这一节会换成实测结果。
+\fi
+
+\section{结论}
+
+FDAF 用重叠保留法滤波、用频域相关求梯度，在白噪声激励下准确辨识出了预设的系统。
+梯度约束去掉循环相关中不属于任何抽头的一半，使权值保持为因果的有限长响应；保留频域权值与保留时域权值只差舍入误差。
+标准 FDAF 在系统不长于帧移时去掉约束仍能收敛，分区 FDAF 则必须加约束，否则读出的抽头不是系统的冲激响应。
+分区 FDAF 把延迟从 \LongHopMs~ms 降到 \HopMs~ms，代价是约束变换使运算量约为标准 FDAF 的
+\ifdefined\BoardRun \CycRatio{} 倍（板上实测），但最忙一块的耗时降到 $1/\PeakRatio$，因而能在 \BlockFrames{} 帧的块里实时运行。\else 两倍。\fi
+
+\begin{thebibliography}{9}
+\bibitem{shynk} J. J. Shynk, ``Frequency-domain and multirate adaptive filtering,'' \textit{IEEE Signal Process. Mag.}, vol. 9, no. 1, pp. 14--37, 1992.
+\bibitem{soo} J.-S. Soo and K. K. Pang, ``Multidelay block frequency domain adaptive filter,'' \textit{IEEE Trans. Acoust., Speech, Signal Process.}, vol. 38, no. 2, pp. 373--376, 1990.
+\end{thebibliography}
+
+\end{document}

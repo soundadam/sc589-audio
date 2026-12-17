@@ -1,6 +1,10 @@
 /*!
  * @file      filter_report.h
- * @brief     Measures E04's overlap-save filters on the board and prints the result.
+ * @brief     Prints the measurements of the experiment this firmware was built for.
+ *
+ *            dsp/experiment.h names the experiment; report_e<nn>.c has its
+ *            measurements, in the line formats below. E01 to E03's are on
+ *            the tags e01 to e03. E04's:
  *
  *            Runs a 16 kHz impulse through the plain and the partitioned
  *            overlap-save filters and times each way of filtering one hop
@@ -24,6 +28,9 @@
  *            and audio_process for the FRAMES_PER_BUFFER-frame blocks of one
  *            hop at the codec rate, all NUM_CHANNELS channels, with
  *            audio_process_peak its costliest block.
+ *
+ *            E05's and E06's lines, with the same clock, ir and cycles among
+ *            them, are described in report_e05.c and report_e06.c.
  *            host/dsplab/boardlog.py reads these lines from a console log.
  */
 

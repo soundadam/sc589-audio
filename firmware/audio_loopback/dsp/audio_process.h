@@ -25,21 +25,24 @@
 #define AUDIO_PROCESS_MAX_CHANNELS  (4u)
 
 /*
- * The experiments whose chains AudioProcess() can run. E04 is the default.
+ * The experiments whose chains AudioProcess() can run; experiment.h names the
+ * default. On the SHARC only the default is built.
  */
 #define AUDIO_PROCESS_E02           (2u)
 #define AUDIO_PROCESS_E03           (3u)
 #define AUDIO_PROCESS_E04           (4u)
+#define AUDIO_PROCESS_E05           (5u)
+#define AUDIO_PROCESS_E06           (6u)
 
 /*
  * Selects the chain AudioProcess() runs, then sets it up as
  * AudioProcessInit() does.
  *
  * Parameters
- *  nExperiment AUDIO_PROCESS_E02, AUDIO_PROCESS_E03 or AUDIO_PROCESS_E04
+ *  nExperiment one of AUDIO_PROCESS_E02 .. AUDIO_PROCESS_E06
  *
  * Returns
- *  0 on success, -1 for an unknown experiment, which leaves the selection as it was
+ *  0 on success, -1 for an experiment not built in, which leaves the selection as it was
  *
  */
 int32_t AudioProcessSelect(uint32_t nExperiment);
@@ -69,5 +72,11 @@ void AudioProcessInit(void);
  */
 void AudioProcess(const int32_t *pIn, int32_t *pOut,
                   uint32_t nFrames, uint32_t nChannels);
+
+/*
+ * Has AudioProcess() call pHook at the end of every call, once the block is
+ * done; NULL, the default, for nothing. The board's live report uses it.
+ */
+void AudioProcessSetHook(void (*pHook)(void));
 
 #endif /* __AUDIO_PROCESS_H__ */
