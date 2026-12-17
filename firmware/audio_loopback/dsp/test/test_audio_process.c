@@ -22,12 +22,18 @@
 #include "../chain_e02.c"
 #include "../chain_e03.c"
 #include "../chain_e04.c"
+#include "../chain_e05.c"
+#include "../chain_e06.c"
 #include "../fft.c"
 #include "../fft_tables.c"
 #include "../rfft.c"
 #include "../ols.c"
 #include "../ols_coeffs.c"
 #include "../fir.c"
+#include "../fdaf.c"
+#include "../fdaf_coeffs.c"
+#include "../wpe.c"
+#include "../wpe_tables.c"
 #include "../biquad.c"
 #include "../multirate.c"
 #include "../tone.c"
@@ -1010,9 +1016,10 @@ int main(void)
 	uint32_t nIndex;
 
 	printf("Chain selection\n");
-	CHECK(pSelected->nExperiment == AUDIO_PROCESS_E04, "E04 is not the default");
+	AudioProcessInit();
+	CHECK(pSelected->nExperiment == AUDIO_PROCESS_DEFAULT, "the default is not selected");
 	CHECK(AudioProcessSelect(1u) != 0, "experiment 1 accepted");
-	CHECK(pSelected->nExperiment == AUDIO_PROCESS_E04, "a refused selection changed the chain");
+	CHECK(pSelected->nExperiment == AUDIO_PROCESS_DEFAULT, "a refused selection changed the chain");
 
 	TestConversions();
 	TestFirImpulse();

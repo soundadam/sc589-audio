@@ -140,9 +140,44 @@
 			<locationURI>PARENT-4-PROJECT_LOC/dsp/chain_e04.c</locationURI>
 		</link>
 		<link>
+			<name>src/chain_e05.c</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/chain_e05.c</locationURI>
+		</link>
+		<link>
+			<name>src/chain_e06.c</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/chain_e06.c</locationURI>
+		</link>
+		<link>
 			<name>src/cplx.h</name>
 			<type>1</type>
 			<locationURI>PARENT-4-PROJECT_LOC/dsp/cplx.h</locationURI>
+		</link>
+		<link>
+			<name>src/experiment.h</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/experiment.h</locationURI>
+		</link>
+		<link>
+			<name>src/fdaf.c</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/fdaf.c</locationURI>
+		</link>
+		<link>
+			<name>src/fdaf.h</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/fdaf.h</locationURI>
+		</link>
+		<link>
+			<name>src/fdaf_coeffs.c</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/fdaf_coeffs.c</locationURI>
+		</link>
+		<link>
+			<name>src/fdaf_coeffs.h</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/fdaf_coeffs.h</locationURI>
 		</link>
 		<link>
 			<name>src/fft.c</name>
@@ -185,6 +220,16 @@
 			<locationURI>PARENT-4-PROJECT_LOC/dsp/fir.h</locationURI>
 		</link>
 		<link>
+			<name>src/live_report.c</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/platform/live_report.c</locationURI>
+		</link>
+		<link>
+			<name>src/live_report.h</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/platform/live_report.h</locationURI>
+		</link>
+		<link>
 			<name>src/lowpass_coeffs.c</name>
 			<type>1</type>
 			<locationURI>PARENT-4-PROJECT_LOC/dsp/lowpass_coeffs.c</locationURI>
@@ -215,6 +260,11 @@
 			<locationURI>PARENT-4-PROJECT_LOC/dsp/multirate_coeffs.h</locationURI>
 		</link>
 		<link>
+			<name>src/noise.h</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/noise.h</locationURI>
+		</link>
+		<link>
 			<name>src/ols.c</name>
 			<type>1</type>
 			<locationURI>PARENT-4-PROJECT_LOC/dsp/ols.c</locationURI>
@@ -233,6 +283,26 @@
 			<name>src/ols_coeffs.h</name>
 			<type>1</type>
 			<locationURI>PARENT-4-PROJECT_LOC/dsp/ols_coeffs.h</locationURI>
+		</link>
+		<link>
+			<name>src/report.h</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/platform/report.h</locationURI>
+		</link>
+		<link>
+			<name>src/report_e04.c</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/platform/report_e04.c</locationURI>
+		</link>
+		<link>
+			<name>src/report_e05.c</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/platform/report_e05.c</locationURI>
+		</link>
+		<link>
+			<name>src/report_e06.c</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/platform/report_e06.c</locationURI>
 		</link>
 		<link>
 			<name>src/rfft.c</name>
@@ -268,6 +338,26 @@
 			<name>src/uart_console.h</name>
 			<type>1</type>
 			<locationURI>PARENT-4-PROJECT_LOC/platform/uart_console.h</locationURI>
+		</link>
+		<link>
+			<name>src/wpe.c</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/wpe.c</locationURI>
+		</link>
+		<link>
+			<name>src/wpe.h</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/wpe.h</locationURI>
+		</link>
+		<link>
+			<name>src/wpe_tables.c</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/wpe_tables.c</locationURI>
+		</link>
+		<link>
+			<name>src/wpe_tables.h</name>
+			<type>1</type>
+			<locationURI>PARENT-4-PROJECT_LOC/dsp/wpe_tables.h</locationURI>
 		</link>
 		<link>
 			<name>system/SC5xx_EZ-Kit/drivers/adc/adau1979/adi_adau1979.c</name>

@@ -1,0 +1,385 @@
+% E06 report. Built by `make e06`; numbers come from build/E06/results.tex.
+\documentclass[a4paper]{article}
+\usepackage[conference]{labreport}
+
+\graphicspath{{../../build/E06/}}
+\input{../../build/E06/results.tex}
+\input{../../build/E06/author.tex}
+\newcommand{\src}{../../firmware/audio_loopback/dsp}
+\newcommand{\hm}{^{\mathsf H}}
+\newcommand{\vu}{\bar{\mathbf x}}
+\newcommand{\mP}{\mathbf P}
+\newcommand{\mG}{\mathbf G}
+\newcommand{\mR}{\mathbf R}
+
+\title{实验 E06\quad 基于加权预测误差的混响消除}
+\name{\ReportAuthor}
+\address{\url{https://github.com/soundadam/sc589-audio}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+本实验在 ADSP-SC589 EZ-Board 上实时运行加权预测误差（WPE）去混响。算法先用 Python 仿真，混响声由镜像法的房间冲激响应与干净语音卷积得到；
+再改为逐帧的加权 RLS，用单精度 C 实现。两个麦克风、每声道 \Taps{} 帧抽头时，
+在 $T_{60}=\RtShort$ 到 \RtLong~s 的三个房间里，早期与其余能量比都提高约 4~dB。
+\ifdefined\BoardRun
+板上的输出与 Mac 上同一份 C 代码最多差 \BoardTailErr，最慢的一块占预算的 \PeakLoad\%，可以实时运行。
+\fi
+\end{abstract}
+\begin{keywords}
+去混响，加权预测误差，延迟线性预测，递推最小二乘，ADSP-SC589
+\end{keywords}
+
+\section{引言}
+
+房间混响使语音模糊，也降低识别率。WPE\cite{nakatani} 用过去的观测线性预测晚期混响并减掉，不需要知道房间的冲激响应。
+本实验的要求是理解 WPE 的原理并仿真验证，用软件生成混响信号，在 DSP 上实时实现，再由计算机播放混响声，经 DSP 处理得到去混响信号。
+
+课件建议用 Matlab 仿真、用 Adobe Audition 生成混响声。本机没有安装 Matlab，仿真用 Python（NumPy，双精度）完成；
+混响声用镜像法算出的冲激响应与干净语音卷积得到。这样直达声和早期反射单独已知，去混响的效果可以用数字衡量。
+脚本与报告在仓库的 \path{coursework/E06-wpe}，C 代码在 \path{firmware/audio_loopback/dsp}。
+
+\section{原理}
+
+\subsection{早期与晚期混响}
+
+麦克风收到的是语音与房间冲激响应的卷积。直达声和随后几十毫秒内的早期反射对听清语音有帮助，
+之后密集、缓慢衰减的晚期混响则把前一个音节拖到后一个音节上。WPE 只去掉晚期混响。
+在短时傅里叶变换（STFT）域逐个频点处理，省去频点下标，第 $t$ 帧的观测为
+\[
+  x_t = d_t + r_t,
+\]
+$d_t$ 是要保留的直达声加早期反射，$r_t$ 是晚期混响。
+
+\subsection{延迟线性预测}
+
+晚期混响是更早的声音的回响，可以由过去的观测线性预测。把 $M$ 个声道从 $t-D$ 帧往前的 $K$ 帧排成长 $L=KM$ 的向量
+$\vu_{t-D}$，则
+\[
+  d_t = x_t - \mathbf c\hm\,\vu_{t-D}.
+\]
+延迟 $D$ 是关键：语音本身在相邻几帧之间就相关，如果 $D$ 太小，预测器会连语音一起预测并减掉（过度白化）；
+空出 $D$ 帧，只留下早期反射和语音自身的相关性不被触动。
+
+\subsection{最大似然准则}
+
+把 $d_t$ 看成零均值复高斯变量，方差 $\sigma_t^2$ 随帧变化，反映语音的非平稳。对数似然取负，去掉常数，就是课件的式 (14)：
+\[
+  \mathcal L=\frac12\sum_t\left(\frac{\left|x_t-\mathbf c\hm\vu_{t-D}\right|^2}{\sigma_t^2}+\ln\sigma_t^2\right).
+\]
+没有 $1/\sigma_t^2$ 就是普通的线性预测，误差由能量大的帧主导；有了它，语音弱而混响拖尾占主要成分的帧权重更大，
+这正是“加权预测误差”的含义。
+
+\paragraph{最小二乘解} $\mathbf c$ 与 $\sigma_t^2$ 没有联合的闭式解，交替求解。固定 $\sigma_t^2$ 时
+\[
+  \mathbf c=\mR^{-1}\mathbf p,\quad
+  \mR=\sum_t\frac{\vu_{t-D}\vu_{t-D}\hm}{\sigma_t^2},\quad \mathbf p=\sum_t\frac{\vu_{t-D}\,x_t^*}{\sigma_t^2};
+\]
+固定 $\mathbf c$ 时 $\sigma_t^2=\left|x_t-\mathbf c\hm\vu_{t-D}\right|^2$。
+多个声道共用一个 $\sigma_t^2$（各声道的平均）和同一个 $\mR$，每个输出声道各有一个 $\mathbf c$，合写成矩阵 $\mG$。
+这是批处理算法，要看到整段录音，仿真里迭代 \Iterations{} 次。
+
+\subsection{自适应实现}
+\label{sec:rls}
+
+实时处理只能用过去的数据，于是把最小二乘改成递推（RLS）：旧帧的权重每帧乘以遗忘因子 $\alpha$，
+直接递推 $\mP=\mR^{-1}$。每帧、每个频点：
+\begin{equation}
+\begin{aligned}
+  \mathbf y_t &= \mathbf x_t-\mG\hm\vu_{t-D},\quad
+  \sigma_t^2 = \max\bigl(\tfrac1M\|\mathbf y_t\|^2,\ \sigma_{\min}^2\bigr),\\
+  \mathbf g &= \mP\,\vu_{t-D},\quad
+  q = \vu_{t-D}\hm\,\mathbf g,\\
+  \mG &\leftarrow \mG+\frac{\mathbf g\,\mathbf y_t\hm}{\alpha\sigma_t^2+q},\quad
+  \mP \leftarrow \frac1\alpha\left(\mP-\frac{\mathbf g\,\mathbf g\hm}{\alpha\sigma_t^2+q}\right).
+\end{aligned}
+\label{eq:rls}
+\end{equation}
+$\mathbf y_t$ 用更新前的滤波器算出，就是本帧的输出，同时充当方差的估计，不需要迭代。
+
+\paragraph{稳定性} 式 \eqref{eq:rls} 每帧都除以 $\alpha<1$。输入不激励某个方向时（静音，或两个声道完全相同），
+$\mP$ 在这个方向上按 $\alpha^{-t}$ 增长，单精度浮点最终会失去正定性而发散。两处处理：
+\begin{itemize}
+  \item 对角加载：每帧给 $\mR$ 的一个对角元加上 $L(1-\alpha)\delta$，$L$ 个对角元轮流。与遗忘平衡后，相当于 $\mR$ 的对角线上始终有约 $\delta$，
+    所以 $\mP$ 的特征值不超过约 $1/\delta$。给一个对角元加数也是秩 1 修正，用矩阵求逆引理，运算形式与式 \eqref{eq:rls} 相同；
+  \item $\mP$ 只存对角线（实数）和右上部分，所以严格保持 Hermitian，内存和运算量也减半。
+    万一对角元不再为正或超出上界，就把该频点复位为 $\mP=\mathbf I/\delta$、$\mG=0$。
+\end{itemize}
+
+\section{系统框图与参数}
+
+处理链见图~\ref{fig:system}，参数见表~\ref{tab:params}。
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[node distance=5mm and 5.5mm, font=\footnotesize]
+  \node (in) {输入 0、1};
+  \node[block, right=of in] (dec) {降采样\\$\Factor:1$};
+  \node[block, right=of dec] (stft) {加窗\\FFT $\FftLen$};
+  \node[sum, right=14mm of stft] (sub) {$-$};
+  \node[block, right=14mm of sub] (istft) {IFFT\\加窗叠加};
+  \node[block, right=of istft] (int) {升采样\\$1:\Factor$};
+  \node[right=of int] (out) {输出 0、1};
+  \node[block, below=7mm of stft] (past) {延迟 $D$ 帧\\存 $K$ 帧};
+  \node[block] (pred) at (sub |- past) {预测\\$\mG\hm\vu_{t-D}$};
+  \node[block] (rls) at (istft |- past) {方差 $\sigma_t^2$\\RLS 更新 $\mP,\mG$};
+  \node[block, below=12mm of sub, minimum width=44mm] (dly) at (sub |- past) {延迟 $3B$（不处理）};
+  \node[block] (int2) at (int |- dly) {升采样\\$1:\Factor$};
+  \node (out2) at (out |- dly) {输出 2、3};
+  \draw[sig] (in) -- (dec);
+  \draw[sig] (dec) -- coordinate (tap) (stft);
+  \draw[sig] (stft) -- node[above] {$\mathbf x_t$} (sub);
+  \draw[sig] (stft) -- (past);
+  \draw[sig] (past) -- (pred);
+  \draw[sig] (pred) -- (sub);
+  \draw[sig] (sub) -- node[above, pos=0.35] {$\mathbf y_t$} coordinate[pos=0.7] (ytap) (istft);
+  \draw[sig] (ytap) |- ($(rls.north)+(0,3mm)$) -- (rls.north);
+  \draw[sig] (rls) -- (pred);
+  \draw[sig] (istft) -- (int);
+  \draw[sig] (int) -- (out);
+  \draw[sig] (tap) |- (dly);
+  \draw[sig] (dly) -- (int2);
+  \draw[sig] (int2) -- (out2);
+\end{tikzpicture}
+\caption{处理链。输出 2、3 经过同样的速率变换和延迟但不去混响，用来对比}
+\label{fig:system}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{参数（\texttt{design.py}）}
+\label{tab:params}
+\footnotesize
+\begin{tabular}{@{}lp{0.28\linewidth}p{0.46\linewidth}@{}}
+\toprule
+参数 & 取值 & 理由 \\
+\midrule
+采样率 & \LowRate~Hz & 覆盖语音的主要频带，样本数是 \SampleRate~Hz 的三分之一 \\
+帧长 $N$ & \FftLen{}（\FrameMs~ms），帧移 $B=\Hop{}$（\HopMs~ms） & 平方根 Hann 窗，分析与合成之积叠加为 1 \\
+声道数 $M$ & \Channels & 两个麦克风比一个有效得多，见表~\ref{tab:limits} \\
+延迟 $D$ & \Delay{} 帧 & 与当前帧没有共同样本的最近一帧，保留 \EarlyMs~ms 早期反射 \\
+抽头数 $K$ & \Taps{} 帧，$L=\Size$ & 受内存限制，见第~\ref{sec:realtime}~节 \\
+遗忘因子 $\alpha$ & \Forget{} & 时间常数 \ForgetS~s \\
+下限 $\sigma_{\min}^2$ & $\FloorDb$~dBFS 白噪声 & 静音时不放大权重 \\
+对角加载 $\delta$ & \Load & $\mP$ 的上界约为 1，适合单精度 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{关键代码}
+
+一个频点一帧的全部运算在 \texttt{WpeBinUpdate} 里。下面是预测、方差估计和 RLS 更新，对应式~\eqref{eq:rls}
+（代码存的是 $\mG^*$，省去预测时的共轭）：
+
+\lstinputlisting[language=C, linerange={164-205}]{\src/wpe.c}
+
+\noindent $\mP$ 的秩 1 修正（\texttt{WpeCovDowndate}）只算对角线和它右边的元素，顺便检查对角元的范围：
+
+\lstinputlisting[language=C, linerange={73-93}]{\src/wpe.c}
+
+\section{仿真结果}
+
+\subsection{混响信号与指标}
+
+房间 $6\times5\times3$~m，声源与麦克风相距约 3~m，两个麦克风相距 10~cm。冲激响应用镜像法\cite{allen}计算，
+墙面反射系数由 Eyring 公式按标称混响时间 0.3、0.6、0.9~s 取；用 Schroeder 反向积分实测为 \RtShort、\RtMid、\RtLong~s，
+比标称长，下面引用实测值。干净语音是\Speech，共 \SignalS~s。图~\ref{fig:room} 是中间一个房间的冲激响应。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{room.pdf}
+\caption{$T_{60}=\RtMid$~s 的房间：冲激响应与 Schroeder 衰减曲线}
+\label{fig:room}
+\end{figure}
+
+以“直达声与其后 \EarlyMs~ms 内的反射”单独卷积出的信号为目标 $s$，衡量输出 $y$：
+\begin{itemize}
+  \item ERR（早期与其余能量比）$=10\lg\bigl(\sum s^2/\sum(y-s)^2\bigr)$，残留混响和语音失真都算作误差；
+  \item CD（倒谱距离）：有声帧上 24 阶倒谱的平均距离，越小越好；
+  \item fwSegSNR（频率加权分段信噪比）：23 个 mel 频带，每带限制在 $[-10,35]$~dB。
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{去混响效果（dB，声道 0，Python 双精度仿真，含收敛过程）}
+\label{tab:results}
+\small
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+$T_{60}$ & 处理 & ERR & CD & fwSegSNR \\
+\midrule
+\RtShort~s & 未处理 & \InErrShort & \InCdShort & \InFwShort \\
+ & 批处理 WPE & \BatchErrShort & \BatchCdShort & \BatchFwShort \\
+ & 在线 WPE & \OnlineErrShort & \OnlineCdShort & \OnlineFwShort \\
+\midrule
+\RtMid~s & 未处理 & \InErrMid & \InCdMid & \InFwMid \\
+ & 批处理 WPE & \BatchErrMid & \BatchCdMid & \BatchFwMid \\
+ & 在线 WPE & \OnlineErrMid & \OnlineCdMid & \OnlineFwMid \\
+\midrule
+\RtLong~s & 未处理 & \InErrLong & \InCdLong & \InFwLong \\
+ & 批处理 WPE & \BatchErrLong & \BatchCdLong & \BatchFwLong \\
+ & 在线 WPE & \OnlineErrLong & \OnlineCdLong & \OnlineFwLong \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+三个房间里各项指标都改善。ERR 的提高相近，fwSegSNR 的提高随混响变长而减小，因为预测器只看到 $t-\Delay$ 到 $t-7$ 帧，约 \ReachMs~ms 之前的声音造成的混响只能间接预测。
+$T_{60}=\RtLong$~s 时处理后 ERR 仍只有 \OnlineErrLong~dB，残留混响和失真的能量与目标差不多。
+
+在线算法在这里不比批处理差。原因之一是批处理从未处理信号的方差开始，迭代 \Iterations{} 次尚未收敛：
+$T_{60}=\RtMid$~s 时迭代 \MoreIterations{} 次，ERR 从 \BatchErrMid~dB 升到 \MoreErr~dB。
+在线算法的方差取自已经去过混响的输出，没有这个问题，代价是开头一秒左右的收敛过程（图~\ref{fig:convergence}）：
+第一秒里它的 ERR 比未处理的还略低，批处理没有这一段。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{convergence.pdf}
+\caption{每秒的 ERR，$T_{60}=\RtMid$~s。起伏来自语音本身的停顿}
+\label{fig:convergence}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{spectrogram.pdf}
+\caption{语谱图，$T_{60}=\RtMid$~s。处理后音节之间的拖尾变浅}
+\label{fig:spectrogram}
+\end{figure}
+
+\subsection{参数的影响}
+
+图~\ref{fig:sweeps} 左：抽头数越多效果越好，混响越长越明显，$K=\Taps$ 是内存所限的折中，不是最优值。
+右：$D=\Delay$ 在三个房间里都最好。$D=1$ 时预测用到与当前帧重叠一半的帧，把语音自身的相关性也减掉；
+$D$ 更大则留下更多不去除的反射。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{sweeps.pdf}
+\caption{在线 WPE 的 ERR 随抽头数与延迟的变化，图例为标称混响时间，虚线为所选参数}
+\label{fig:sweeps}
+\end{figure}
+
+\subsection{局限}
+
+\begin{table}[t]
+\centering
+\caption{效果较差或有代价的情形（dB，在线 WPE，$T_{60}=\RtMid$~s）}
+\label{tab:limits}
+\footnotesize
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & ERR & CD & fwSegSNR \\
+\midrule
+加白噪声 \NoiseHighSnr~dB：处理前 & \NoiseHighInErr & \NoiseHighInCd & \NoiseHighInFw \\
+\hphantom{加白噪声 \NoiseHighSnr~dB：}处理后 & \NoiseHighOnlineErr & \NoiseHighOnlineCd & \NoiseHighOnlineFw \\
+加白噪声 \NoiseMidSnr~dB：处理前 & \NoiseMidInErr & \NoiseMidInCd & \NoiseMidInFw \\
+\hphantom{加白噪声 \NoiseMidSnr~dB：}处理后 & \NoiseMidOnlineErr & \NoiseMidOnlineCd & \NoiseMidOnlineFw \\
+加白噪声 \NoiseLowSnr~dB：处理前 & \NoiseLowInErr & \NoiseLowInCd & \NoiseLowInFw \\
+\hphantom{加白噪声 \NoiseLowSnr~dB：}处理后 & \NoiseLowOnlineErr & \NoiseLowOnlineCd & \NoiseLowOnlineFw \\
+\midrule
+两个声道送同一路信号 & \SameErr & & \\
+干净语音，以输入为目标 & \DryErr & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+  \item WPE 不去噪声。噪声不可预测，又抬高了混响弱的帧的方差，信噪比降到 \NoiseMidSnr~dB 以下时改善变小，倒谱距离不再改善；
+  \item 两个声道送同一路信号时等于只有一个麦克风，ERR 只有 \SameErr~dB（两路独立时 \OnlineErrMid~dB）。
+    两个麦克风的冲激响应不同，联合起来才能较好地抵消混响，所以播放测试要用双声道的混响声；
+  \item 输入本来没有混响时（两声道相同），输出与输入的误差为 $-\DryErr$~dB：元音跨帧的相关性被当成混响减掉了一部分。
+\end{itemize}
+输入电平降低 20~dB，ERR 仍为 \QuietErr~dB，说明结果对音量不敏感，方差下限在这个范围内影响很小。
+
+\section{实时实现}
+\label{sec:realtime}
+
+\subsection{内存}
+
+状态主要是每个频点的 $\mP$。按 Hermitian 存每点 $L^2$ 个浮点数，\Bins{} 个频点共 \CovKb~KB（存整个矩阵要 \CovFullKb~KB），
+滤波器 $\mG$ 占 \FilterKb~KB，过去的帧占 \PastKb~KB。$\mP$ 随 $(KM)^2$ 增长，$K=8$ 时仅它就要 \CovEightKb~KB，
+加上滤波器、过去的帧和其余缓冲，超过 SHARC 的 L1 里留给本实验的约 300~KB，所以取 $K=\Taps$。L1 分成几个 112 到 192~KB 的块，链接器不会把一个文件的数据拆到几个块里，
+所以 $\mP$ 按频点分成两段，分别指定放在块 1 和块 2。
+
+\subsection{运算量与调度}
+
+按代码计，一个频点一帧 \BinMuls{} 次实数乘法，一帧（\Bins{} 个频点加四次 FFT）\FrameMuls{} 次。
+如果凑满一帧时一次算完，每 \HopBlocks{} 块里有一块要承担全部运算，必然超时。所以把一帧拆成小单元：两次 FFT、\Bins{} 个频点、两次 IFFT，
+按已到样本数占帧移的比例推进，在下一个帧移开始之前做完。这样每块的负担接近平均值，代价是多延迟一个帧移 $B$。
+凑齐覆盖同一样本的两帧要 $2B$，分摊运算再加 $B$，共 $3B$，即 \WpeDelayMs~ms，加上速率变换的滤波器共 \ChainDelayMs~ms。每块样本数只影响何时计算，不影响结果。
+
+\ifdefined\BoardRun\else
+作为估计：E04 的板上实测，同样大小的 FFT（\EFftCycles{} 个周期）每次乘法约 \FftPerMul{} 个周期。若 WPE 的循环也只有这个效率，
+每 \BlockFrames{} 帧的块平均约 \EstimateCycles{} 个周期，是预算（\BlockBudget）的 \EstimateLoad\%，另加速率变换。
+逐频点的循环连续访存，预计比 FFT 快，实际数字以第~\ref{sec:board}~节的实测为准。
+\fi
+
+\subsection{C 代码与仿真的比较}
+
+处理链的 C 代码在 Mac 上编译后逐块调用 \texttt{AudioProcess}，输入输出都是 24 位定点。对 $T_{60}=\RtMid$~s 的 \SignalS~s 混响语音，
+输出 0、1 与双精度仿真（同样经过速率变换与延迟）最大差 \ChainErr{}（信号均方根 \ChainRms），
+输出 2、3 与延迟的输入最大差 \DelayErr；按 \BlockFrames{} 帧和按 7 帧分块，结果\BlockInvariant。
+从输出 2（未处理）到输出 0（去混响），ERR 由 \ChainInErr{} 升到 \ChainOnlineErr~dB，CD 由 \ChainInCd{} 降到 \ChainOnlineCd~dB，
+fwSegSNR 由 \ChainInFw{} 升到 \ChainOnlineFw~dB，与表~\ref{tab:results} 的仿真一致。
+单精度的 $\mP$ 在 \num{37500} 帧（10 分钟）的噪声、静音、两声道相同、一个声道无信号等输入下始终正定，没有触发复位（\path{dsp/test/test_wpe.c}）。
+
+\subsection{板上运行}
+\label{sec:board}
+
+\ifdefined\BoardRun
+板上程序启动时先处理一段确定的信号：一阵一阵的噪声，两个声道各带一个 50~ms 和 59~ms 的反馈回声。
+图~\ref{fig:board} 比较板上的输出与 Mac 上同一份 C 的输出：每个帧移的电平最多差 \BoardLevelErr~dB，
+最后一个帧移里的输出波形最大差 \BoardTailErr{}（这段输出的峰值 \BoardTailPeak）。噪声停下之后，去混响的输出比未处理的平均低 \BoardGap~dB。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{board.pdf}
+\caption{板上启动时的测试：每帧移的电平与最后一段波形}
+\label{fig:board}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{板上周期数（CCLK $=\CclkMHz$~MHz）}
+\label{tab:cycles}
+\small
+\begin{tabular}{lr}
+\toprule
+ & 周期 \\
+\midrule
+\FftLen{} 点 FFT & \FftCycles \\
+\FftLen{} 点 IFFT & \IfftCycles \\
+一个频点一帧（\texttt{WpeBinUpdate}） & \BinCycles \\
+一帧 WPE（整个帧移减去速率变换） & \FrameCycles \\
+速率变换，一个帧移 & \ResampleCycles \\
+\texttt{AudioProcess}，一个帧移 & \AudioCycles \\
+\texttt{AudioProcess}，最慢的一块 & \PeakCycles \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+周期数见表~\ref{tab:cycles}。一个频点每次乘法约 \BinPerMul{} 个周期。一个帧移共用预算（\AudioBudget{} 个周期）的 \AudioLoad\%，
+最慢的一块用该块预算（\PeakBudget）的 \PeakLoad\%。
+
+启动测试之后，由计算机的耳机口播放 $T_{60}=\RtMid$~s 的双声道混响语音，接到输入 0、1，板卡实时处理，输出 0、1（去混响）与输出 2、3（未处理）都能听到语音。这一步只是试听，没有录下输出计算指标。
+\else
+\textbf{（待测）}板上数据尚未采集。固件启动时会处理一段确定的信号（一阵一阵的噪声，两个声道各带一个 50~ms 和 59~ms 的反馈回声），
+把每个帧移处理前后的电平、最后一段输出波形，以及 FFT、单个频点、速率变换和整个 \texttt{AudioProcess} 的周期数打到串口。
+Mac 上同一份 C 处理这段信号时，噪声停下之后去混响的输出比未处理的平均低 \MacGap~dB。
+用 \texttt{make board EXPERIMENT=E06} 记下日志后重新运行 \texttt{make e06}，这一节会换成实测的比较与周期数。
+\fi
+
+\section{结论}
+
+加权 RLS 形式的 WPE 可以逐帧运行。$T_{60}=\RtShort$ 到 \RtLong~s 时，早期与其余能量比提高约 4~dB，
+长混响受抽头数限制仍有明显残留；噪声、单麦克风和本来就干的语音是它的弱项。
+实现上的要点有三：对角加载和只存半个矩阵，让单精度的 RLS 长期稳定；内存决定了抽头数；把一帧的运算摊到整个帧移，
+用 \HopMs~ms 的延迟换取平稳的负载。
+\ifdefined\BoardRun 板上最慢的一块占预算的 \PeakLoad\%，可以实时运行。\else 能否实时运行有待板上实测确认。\fi
+
+\begin{thebibliography}{9}
+\bibitem{nakatani} T. Nakatani, T. Yoshioka, K. Kinoshita, M. Miyoshi, and B.-H. Juang, ``Speech dereverberation based on variance-normalized delayed linear prediction,'' \textit{IEEE Trans. Audio, Speech, Lang. Process.}, vol. 18, no. 7, pp. 1717--1731, 2010.
+\bibitem{allen} J. B. Allen and D. A. Berkley, ``Image method for efficiently simulating small-room acoustics,'' \textit{J. Acoust. Soc. Am.}, vol. 65, no. 4, pp. 943--950, 1979.
+\end{thebibliography}
+
+\end{document}

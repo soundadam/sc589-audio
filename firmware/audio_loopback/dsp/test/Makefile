@@ -8,7 +8,7 @@ CC      ?= cc
 CFLAGS  ?= -std=c99 -g -O0 -Wall -Wextra -Wno-unused-function -I../..
 LDLIBS  = -lm
 
-TARGETS = test_audio_process test_ols
+TARGETS = test_audio_process test_ols test_fdaf test_wpe
 SOURCES = $(wildcard ../*.c ../*.h)
 
 .PHONY: all test clean
@@ -21,6 +21,8 @@ $(TARGETS): %: %.c $(SOURCES)
 test: $(TARGETS)
 	./test_audio_process
 	./test_ols
+	./test_fdaf
+	./test_wpe
 
 clean:
 	rm -rf $(TARGETS) $(addsuffix .dSYM,$(TARGETS))

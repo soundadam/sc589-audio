@@ -4,6 +4,7 @@
 #
 #     host/build/remote_build.sh
 #     host/build/remote_build.sh e01        # a commit instead of the working tree
+#     FIRMWARE_EXPERIMENT=5 host/build/remote_build.sh   # working tree, running E05
 #     REMOTE_HOST=other.host host/build/remote_build.sh
 #
 # The working tree, uncommitted and untracked files included (or the given
@@ -20,6 +21,9 @@
 # firmware-files.txt, and are added to the snapshot from ADI_DIR (default: a
 # sc589-adi checkout next to this one). The snapshot ref is local and never
 # pushed.
+#
+# FIRMWARE_EXPERIMENT picks the experiment the firmware runs: the snapshot gets
+# its number in dsp/experiment.h, the working tree stays as it is.
 #
 # The loader streams are kept in build/ldr/, keyed by the snapshot's firmware/
 # and host/build/ trees: a tree that was built before is copied from there
@@ -57,6 +61,20 @@ while IFS= read -r path; do
     blob=$(git hash-object -w --no-filters "$adi/$path")
     GIT_INDEX_FILE=$index git update-index --add --cacheinfo "100644,$blob,$path"
 done < "$adi/firmware-files.txt"
+if [ -n "${FIRMWARE_EXPERIMENT:-}" ]; then
+    header=firmware/audio_loopback/dsp/experiment.h
+    line='^#define AUDIO_PROCESS_DEFAULT (.*)$'
+    case $FIRMWARE_EXPERIMENT in
+        *[!0-9]*) echo "FIRMWARE_EXPERIMENT must be a number, got $FIRMWARE_EXPERIMENT" >&2; exit 2 ;;
+    esac
+    if ! GIT_INDEX_FILE=$index git show ":$header" 2>/dev/null | grep -q "$line"; then
+        echo "${rev:-working tree} has no $header to select an experiment in" >&2
+        exit 1
+    fi
+    blob=$(GIT_INDEX_FILE=$index git show ":$header" \
+        | sed "s/$line/#define AUDIO_PROCESS_DEFAULT (${FIRMWARE_EXPERIMENT}u)/" | git hash-object -w --stdin)
+    GIT_INDEX_FILE=$index git update-index --cacheinfo "100644,$blob,$header"
+fi
 tree=$(GIT_INDEX_FILE=$index git write-tree)
 
 key=$(printf '%s %s\n' "$(git rev-parse "$tree:firmware")" "$(git rev-parse "$tree:host/build")" \

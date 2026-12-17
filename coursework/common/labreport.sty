@@ -3,11 +3,24 @@
 %
 % The course asks for 宋体 and Times New Roman, 12 pt (小四), 1.5 line spacing;
 % the class options set size and spacing, this file the fonts and the rest.
+%
+% With the option `conference` the layout is ICASSP's two columns instead: load
+% it after \documentclass[a4paper]{article}. spconf.sty is the conference's own
+% file, unchanged; what Chinese text and A4 paper need on top of it is here.
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{labreport}
 
-\RequirePackage[a4paper, margin=2.5cm]{geometry}
-\RequirePackage{lmodern}  % scalable math extension fonts at 小四
+\newif\iflab@conference
+\DeclareOption{conference}{\lab@conferencetrue}
+\ProcessOptions\relax
+
+\iflab@conference
+  \RequirePackage{spconf}
+  \RequirePackage[UTF8, scheme=plain, fontset=none]{ctex}
+\else
+  \RequirePackage[a4paper, margin=2.5cm]{geometry}
+  \RequirePackage{lmodern}  % scalable math extension fonts at 小四
+\fi
 \RequirePackage{fontspec}
 \setmainfont{Times New Roman}
 \setCJKmainfont{SimSun}[AutoFakeBold=2.5, AutoFakeSlant=0.2]
@@ -25,6 +38,7 @@
 \RequirePackage{tikz}
 \usetikzlibrary{arrows.meta, positioning, calc, fit, shapes.geometric}
 \RequirePackage{listings}
+\iflab@conference\RequirePackage{enumitem}\fi
 \RequirePackage[hidelinks]{hyperref}
 
 \captionsetup{font=small, labelsep=quad}
@@ -46,5 +60,51 @@
   dot/.style={circle, fill, inner sep=0pt, minimum size=3pt},
   sig/.style={-{Stealth[length=2mm]}},
 }
+
+\iflab@conference
+  % spconf sets its margins for Letter: keep the 178 mm of text centred on A4,
+  % and the top and bottom margins, which leaves A4's extra height to the text
+  \pdfpagewidth=\paperwidth
+  \pdfpageheight=\paperheight
+  \setlength{\oddsidemargin}{-9.4mm}
+  \setlength{\evensidemargin}{-9.4mm}
+  \setlength{\textheight}{246mm}
+  \raggedbottom
+
+  \ctexset{autoindent=true}
+  \renewcommand{\figurename}{图}
+  \renewcommand{\tablename}{表}
+  \def\fnum@figure{\figurename~\thefigure}
+  \def\fnum@table{\tablename~\thetable}
+  \def\abstract{\begin{center}{\bfseries 摘要\vspace{-.5em}}\end{center}}
+  \def\keywords{\par\vspace{.5em}\noindent{\bfseries 关键词：}\relax}
+  \def\thebibliography#1{\section{参考文献}\list
+   {[\arabic{enumi}]}{\settowidth\labelwidth{[#1]}\leftmargin\labelwidth
+   \advance\leftmargin\labelsep\usecounter{enumi}\itemsep0pt\parsep0pt}%
+   \def\newblock{\hskip .11em plus .33em minus .07em}%
+   \sloppy\clubpenalty4000\widowpenalty4000\sfcode`\.=1000\relax}
+  % spconf numbers every level and breaks the line after it
+  \renewcommand{\paragraph}[1]{\par\noindent\textbf{#1}\quad}
+
+  \captionsetup{font=small, labelfont=bf, labelsep=period, skip=4pt}
+  \captionsetup[table]{position=above}
+  \setlength{\tabcolsep}{4pt}
+  \setlength{\textfloatsep}{10pt plus 2pt minus 4pt}
+  \setlength{\floatsep}{8pt plus 2pt minus 2pt}
+  \setlength{\dbltextfloatsep}{10pt plus 2pt minus 4pt}
+  \renewcommand{\topfraction}{.95}
+  \renewcommand{\bottomfraction}{.6}
+  \renewcommand{\textfraction}{.05}
+  \renewcommand{\floatpagefraction}{.85}
+  \renewcommand{\dbltopfraction}{.95}
+  \setcounter{topnumber}{4}
+  \setcounter{totalnumber}{6}
+  \setlist{nosep, leftmargin=1.6em}
+
+  \lstset{
+    basicstyle=\ttfamily\fontsize{6.6}{7.8}\selectfont,
+    numbers=none, tabsize=2, breakindent=1em, aboveskip=4pt, belowskip=4pt,
+  }
+\fi
 
 \endinput

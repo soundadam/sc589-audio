@@ -28,6 +28,8 @@ class BoardRun:
     cycles: dict[str, Cycles] = field(default_factory=dict)
     vectors: dict[str, np.ndarray] = field(default_factory=dict)    # complex
     diffs: dict[str, float] = field(default_factory=dict)
+    traces: dict[str, np.ndarray] = field(default_factory=dict)     # one value per frame
+    levels: list[tuple[float, ...]] = field(default_factory=list)   # seconds, mean squares of x, d, e
 
 
 def _gather(kind, by_name, convert=lambda v: v):
@@ -44,6 +46,7 @@ def parse(lines):
     run = BoardRun()
     samples = {}
     vectors = {}
+    traces = {}
     for line in lines:
         # The UART can deliver a garbage byte at reset, ahead of the first line
         fields = line.strip().lstrip("\ufffd\x00").split(",")
@@ -55,10 +58,15 @@ def parse(lines):
             run.cycles[fields[1]] = Cycles(int(fields[2]), int(fields[3]))
         elif fields[0] == "fft" and len(fields) == 5:
             vectors.setdefault(fields[1], {})[int(fields[2])] = complex(float(fields[3]), float(fields[4]))
+        elif fields[0] == "trace" and len(fields) == 4:
+            traces.setdefault(fields[1], {})[int(fields[2])] = float(fields[3])
+        elif fields[0] == "live" and len(fields) == 5:
+            run.levels.append(tuple(map(float, fields[1:])))
         elif fields[0] == "diff" and len(fields) == 3:
             run.diffs[fields[1]] = float(fields[2])
     run.impulse = _gather("impulse response", samples)
     run.vectors = _gather("vector", vectors)
+    run.traces = _gather("trace", traces)
     return run
 
 

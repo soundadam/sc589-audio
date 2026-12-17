@@ -24,6 +24,9 @@
 #include "multirate.h"
 #include "ols.h"
 #include "ols_coeffs.h"
+#include "experiment.h"
+
+#if EXPERIMENT_BUILT(4u)
 
 /* Even channels take the order-255 filter, odd channels the order-1023 one */
 #define SHORT_CHANNELS  ((AUDIO_PROCESS_MAX_CHANNELS + 1u) / 2u)
@@ -93,3 +96,5 @@ void ChainE04Channel(uint32_t nChannel, const float *pIn, float *pOut, uint32_t 
 	/* the phases line up, so the interpolator takes exactly the nLow samples */
 	(void)InterpolatorProcess(&Int16k[nChannel], Low16k, pOut, nFrames);
 }
+
+#endif /* EXPERIMENT_BUILT(4u) */

@@ -15,6 +15,8 @@ import numpy as np  # noqa: E402
 
 # Text width of an A4 report with 2.5 cm margins
 WIDTH_IN = 6.0
+# One column of the reports in ICASSP's two-column layout, 86 mm
+COLUMN_IN = 3.39
 
 plt.rcParams.update({
     # Latin text in Times New Roman, Chinese falls back to Songti, as the reports require
@@ -27,6 +29,18 @@ plt.rcParams.update({
     "legend.fontsize": 8,
     "savefig.bbox": "tight",
 })
+
+
+def two_column():
+    """Smaller type for figures COLUMN_IN wide, which the report does not scale."""
+    plt.rcParams.update({"font.size": 7.5, "axes.titlesize": 7.5, "legend.fontsize": 6.5, "axes.linewidth": 0.6,
+                         "lines.linewidth": 1.0, "legend.borderpad": 0.3, "legend.labelspacing": 0.3})
+
+
+def legend_above(ax, ncol):
+    """The legend in a row over the axes, for a small figure whose curves leave no room."""
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=ncol, frameon=False, borderaxespad=0.2,
+              columnspacing=1.2, handlelength=1.6)
 
 
 @dataclass
